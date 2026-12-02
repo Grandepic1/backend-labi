@@ -119,7 +119,7 @@ Only the ASR step moves — `ffmpeg` metrics and the LLM step stay local.
 |---|---|---|
 | `/docs`, `/redoc` | on | off (404) |
 | Tracebacks / debug mode | per `DEBUG` | always off |
-| SQL echo | per `DEBUG` | always off |
+| SQL echo | per `SQL_ECHO` (default off) | always off |
 | Logs (uvicorn, sqlalchemy) | INFO | WARNING |
 | Auto-reload (`python main.py`) | per `DEBUG` | always off |
 

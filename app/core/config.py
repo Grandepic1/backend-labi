@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     APP_NAME: str = "backend-labi"
     APP_ENV: str = "development"  # development | production
     DEBUG: bool = True
+    # SQL statement logging is extremely noisy (full statements + params).
+    # Off by default; opt in with SQL_ECHO=true when debugging queries.
+    SQL_ECHO: bool = False
 
     @property
     def is_production(self) -> bool:
@@ -28,8 +31,8 @@ class Settings(BaseSettings):
 
     @property
     def sql_echo(self) -> bool:
-        """SQL statement logging — dev only, never in production."""
-        return self.debug_mode
+        """SQL statement logging — opt-in, never in production."""
+        return self.SQL_ECHO and not self.is_production
 
     @property
     def docs_url(self) -> str | None:
