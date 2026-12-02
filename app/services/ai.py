@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import httpx
 
@@ -9,6 +10,9 @@ from app.core.config import settings
 IU_STATUS_VALUES = ("met", "not_met", "unclear")
 _MAX_FIELD_CHARS = 2000
 _EVIDENCE_MAX_CHARS = 120
+# Whisper output has no punctuation, but models quote with it. Comparison is
+# therefore punctuation- and quote-style-insensitive (whitespace normalized).
+_NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
 
 
 class AiNotConfigured(RuntimeError):
@@ -78,7 +82,37 @@ def _parse_json_object(content: str) -> dict:
 
 
 def _normalize(text: str) -> str:
-    return " ".join(text.lower().split())
+    # Drop punctuation/quotes and collapse whitespace so a model quote that
+    # adds a comma, a full stop or thousands separators still verifies against
+    # the raw ASR text.
+    return " ".join(_NON_WORD_RE.sub("", text.lower()).split())
+
+
+def _token_matches(quote_token: str, text_token: str) -> bool:
+    if quote_token == text_token:
+        return True
+    # Light morphological tolerance: ASR often writes "harganya" where the
+    # model quotes "harga" (and vice versa). Require 4+ chars so short words
+    # cannot match by accident.
+    if len(quote_token) >= 4 and text_token.startswith(quote_token):
+        return True
+    return len(text_token) >= 4 and quote_token.startswith(text_token)
+
+
+def _quote_run_matches(quote_tokens: list[str], text_tokens: list[str]) -> bool:
+    """True when the quote appears as one contiguous run in the transcript.
+
+    Every token must line up exactly (modulo the prefix tolerance above); the
+    window is what keeps a fabricated quote from matching loose words.
+    """
+    size = len(quote_tokens)
+    if size == 0:
+        return False
+    for start in range(len(text_tokens) - size + 1):
+        window = text_tokens[start : start + size]
+        if all(_token_matches(a, b) for a, b in zip(quote_tokens, window)):
+            return True
+    return False
 
 
 def _quote_verified(transcript: str, quote: str | None) -> bool:
@@ -86,7 +120,13 @@ def _quote_verified(transcript: str, quote: str | None) -> bool:
         return False
     if len(quote) > _EVIDENCE_MAX_CHARS:
         return False
-    return _normalize(quote) in _normalize(transcript)
+    normalized_quote = _normalize(quote)
+    normalized_transcript = _normalize(transcript)
+    if not normalized_quote:
+        return False
+    if normalized_quote in normalized_transcript:
+        return True
+    return _quote_run_matches(normalized_quote.split(), normalized_transcript.split())
 
 
 def _validate(payload: dict, codes: list[str], transcript: str) -> list[dict]:

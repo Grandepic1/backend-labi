@@ -588,7 +588,19 @@ async def assessment_from_suggestions(
             detail="No complete IU suggestions for this session",
         )
     items = [
-        AssessmentItemIn(iu_id=u.id, status=by_iu[u.id].suggested_status, evidence_note=by_iu[u.id].evidence_quote)
+        AssessmentItemIn(
+            iu_id=u.id,
+            # The mobile assessment UI is binary (met/not_met); an "unclear"
+            # suggestion would otherwise be persisted here and then rejected by
+            # /complete while the UI displays it as "Belum". Keep uncertainty
+            # advisory only: the suggestion row still carries the AI's verdict.
+            status=(
+                "not_met"
+                if by_iu[u.id].suggested_status == "unclear"
+                else by_iu[u.id].suggested_status
+            ),
+            evidence_note=by_iu[u.id].evidence_quote,
+        )
         for u in valid_ius
     ]
     return await _apply_assessment(db, session, current_user, items)
@@ -926,14 +938,21 @@ async def _execute_run(run_id: int, session_id: int, data: AnalysisRunIn) -> Non
                     )
                 )
                 await db.flush()
+                # Commit each artifact as soon as it exists: a later step
+                # (e.g. the LLM) failing must not discard a good transcript or
+                # the speech metrics. (expire_on_commit=False keeps the loaded
+                # ORM objects usable after the commit.)
+                await db.commit()
 
             if data.run_speech_metrics:
                 steps.append("speech_metrics")
                 await _store_speech_metrics(db, session.id, run.id, path)
+                await db.commit()
 
             if data.run_iu_suggestions:
                 steps.append("iu_suggestions")
                 await _store_iu_suggestions(db, session, run)
+                await db.commit()
 
             # If speech metrics were produced, build & store evidence-based guidance in metrics.params
             metrics = (
